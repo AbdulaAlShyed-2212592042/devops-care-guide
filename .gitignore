@@ -1,0 +1,83 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python bytecode and interpreter caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Test runners and coverage reports
+.coverage
+.coverage.*
+coverage/
+coverage.xml
+htmlcov/
+junit*.xml
+.tox/
+.nox/
+.hypothesis/
+.cache/
+
+# Python build and packaging artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+pip-wheel-metadata/
+
+# Local environment files and secrets; keep the safe example template
+.env
+.env.*
+!.env.example
+
+# IDE and editor state
+.vscode/
+.idea/
+.fleet/
+*.code-workspace
+*.swp
+*.swo
+*~
+
+# Operating-system generated files
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Terraform local data, state, plans, and variable files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.plan
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Kubernetes local configuration, temporary files, and generated output
+.kube/
+.minikube/
+.kind/
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+*.kubeconfig.*
+*.tmp.yaml
+*.tmp.yml
+*.generated.yaml
+*.generated.yml
