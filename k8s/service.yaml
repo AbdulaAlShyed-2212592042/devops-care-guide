@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: devops-care-guide
+  labels:
+    app.kubernetes.io/name: devops-care-guide
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: devops-care-guide
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

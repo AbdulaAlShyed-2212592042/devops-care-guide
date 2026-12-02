@@ -1,0 +1,12 @@
+[Unit]
+Description=Run system health collection every five minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=yes
+Unit=system-health.service
+
+[Install]
+WantedBy=timers.target

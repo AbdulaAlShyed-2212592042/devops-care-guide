@@ -1,3 +1,5 @@
+import logging
+
 from fastapi.testclient import TestClient
 
 from main import APP_VERSION, app
@@ -58,3 +60,14 @@ def test_metrics_scrape_does_not_count_itself() -> None:
         if line.startswith("http_requests_total{")
     ]
     assert before == after
+
+
+def test_client_error_is_logged_as_warning(caplog) -> None:
+    with caplog.at_level(logging.WARNING, logger="care_guide"):
+        response = client.get("/path-that-does-not-exist")
+
+    assert response.status_code == 404
+    record = next(record for record in caplog.records if record.name == "care_guide")
+    assert record.levelno == logging.WARNING
+    assert record.path == "unmatched"
+    assert record.status_code == 404

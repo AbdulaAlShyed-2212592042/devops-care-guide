@@ -1,0 +1,15 @@
+[Unit]
+Description=Collect system health metrics
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=system-health
+WorkingDirectory=/var/lib/system-health
+ExecStart=/usr/local/sbin/system_health.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+StandardOutput=journal
+StandardError=journal
