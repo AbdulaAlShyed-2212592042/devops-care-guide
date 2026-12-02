@@ -261,11 +261,12 @@ evidence is claimed by this repository guide.
 
 The GitHub Actions workflow runs Ruff, tests with an 80% coverage floor,
 Hadolint, ShellCheck, and a CRITICAL-only Trivy image gate on pull requests.
-Pushes to `main` and stable `vMAJOR.MINOR.PATCH` tags build a multi-architecture
-image, scan it, publish it to ECR, and deploy to EC2 through SSM. The workflow
-uses GitHub OIDC rather than long-lived AWS access keys. It tags images by
-commit SHA and semantic version; `main` builds also receive a unique
-`MAJOR.MINOR.PATCH-main.RUN_NUMBER` prerelease tag.
+Pushes to `assessment-submission` run these checks without publishing or
+deploying. Pushes to `main` and stable `vMAJOR.MINOR.PATCH` tags build a
+multi-architecture image, scan it, publish it to ECR, and deploy to EC2 through
+SSM. The workflow uses GitHub OIDC rather than long-lived AWS access keys. It
+tags images by commit SHA and semantic version; `main` builds also receive a
+unique `MAJOR.MINOR.PATCH-main.RUN_NUMBER` prerelease tag.
 
 Configure these variables in the GitHub `production` Environment:
 `AWS_REGION`, `ECR_REPOSITORY`, `AWS_ECR_PUBLISH_ROLE_ARN`,
