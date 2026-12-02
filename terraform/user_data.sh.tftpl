@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update
+apt-get install --yes awscli docker.io
+
+# Configure the Docker awslogs driver so application container output reaches
+# the pre-created log group without granting the instance permission to create
+# arbitrary log groups.
+install -d -m 0755 /etc/docker
+cat > /etc/docker/daemon.json <<'DOCKER_CONFIG'
+${docker_config}
+DOCKER_CONFIG
+
+systemctl enable docker
+systemctl restart docker
+
+install -d -m 0755 "/opt/${project_name}"
+
+# This helper refreshes the short-lived ECR token whenever an operator or
+# deployment needs to pull an image. The SSM deployment script also logs in.
+cat > /usr/local/bin/ecr-login <<'ECR_LOGIN'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+aws ecr get-login-password --region "${aws_region}" |
+  docker login --username AWS --password-stdin "${ecr_registry}"
+ECR_LOGIN
+chmod 0750 /usr/local/bin/ecr-login
+for attempt in 1 2 3 4 5; do
+  if /usr/local/bin/ecr-login; then
+    break
+  fi
+  if [[ "$attempt" -eq 5 ]]; then
+    echo "Could not authenticate to ECR after five attempts." >&2
+    exit 1
+  fi
+  sleep 10
+done
+chmod 0600 /root/.docker/config.json

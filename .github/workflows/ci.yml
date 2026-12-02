@@ -1,0 +1,316 @@
+name: CI/CD
+
+'on':
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, test, and scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Lint with Ruff
+        run: python -m ruff check .
+
+      - name: Run tests with coverage
+        run: >-
+          python -m pytest
+          --cov=main
+          --cov-report=term-missing
+          --cov-report=xml:coverage.xml
+          --cov-fail-under=80
+          --junitxml=junit.xml
+
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-and-coverage-reports
+          path: |
+            coverage.xml
+            junit.xml
+          if-no-files-found: ignore
+
+      - name: Lint Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends shellcheck
+
+      - name: Lint shell scripts
+        shell: bash
+        run: |
+          mapfile -d '' scripts < <(find . -type f -name '*.sh' -not -path './.git/*' -print0)
+          if ((${#scripts[@]} == 0)); then
+            echo "No shell scripts found."
+          else
+            shellcheck "${scripts[@]}"
+          fi
+
+  pull-request-image:
+    name: Build and scan pull request image
+    if: github.event_name == 'pull_request'
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build image without pushing
+        run: docker build --tag "devops-care-guide:ci-${{ github.sha }}" .
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: devops-care-guide:ci-${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          vuln-type: os,library
+          severity: CRITICAL
+
+  publish:
+    name: Build and publish multi-architecture image
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: checks
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: GitHubActionsECRPublish
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${AWS_REGION:?Set the AWS_REGION environment variable}"
+          : "${ECR_REPOSITORY:?Set the ECR_REPOSITORY environment variable}"
+          if [[ ! "$ECR_REPOSITORY" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]]; then
+            echo "ECR_REPOSITORY contains invalid characters." >&2
+            exit 1
+          fi
+
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          registry="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          aws ecr get-login-password --region "$AWS_REGION" |
+            docker login --username AWS --password-stdin "$registry"
+          echo "image=${registry}/${ECR_REPOSITORY}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push commit-tagged image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.ecr.outputs.image }}:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan published image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.ecr.outputs.image }}:sha-${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          vuln-type: os,library
+          severity: CRITICAL
+
+      - name: Add branch or semantic-version tag
+        shell: bash
+        env:
+          IMAGE: ${{ steps.ecr.outputs.image }}
+        run: |
+          set -euo pipefail
+          app_version="$(
+            python3 -c "import ast; from pathlib import Path; tree = ast.parse(Path('main.py').read_text(encoding='utf-8')); print(next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'APP_VERSION' for target in node.targets)))"
+          )"
+          if [[ ! "$app_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "APP_VERSION in main.py must use MAJOR.MINOR.PATCH format." >&2
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            release_tag="${app_version}-main.${GITHUB_RUN_NUMBER}"
+            docker buildx imagetools create \
+              --tag "${IMAGE}:main" \
+              "${IMAGE}:sha-${GITHUB_SHA}"
+          else
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "Release tags must use stable vMAJOR.MINOR.PATCH format." >&2
+              exit 1
+            fi
+            release_tag="${GITHUB_REF_NAME#v}"
+            if [[ "$release_tag" != "$app_version" ]]; then
+              echo "Git release tag ${release_tag} does not match APP_VERSION ${app_version}." >&2
+              exit 1
+            fi
+          fi
+
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${release_tag}" \
+            "${IMAGE}:sha-${GITHUB_SHA}"
+
+  deploy:
+    name: Deploy to EC2 through SSM
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_SSM_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: GitHubActionsSSMDeploy
+
+      - name: Send deployment command through SSM
+        id: ssm
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          APP_HOST_PORT: ${{ vars.APP_HOST_PORT }}
+        run: |
+          set -euo pipefail
+          : "${AWS_REGION:?Set the AWS_REGION environment variable}"
+          : "${ECR_REPOSITORY:?Set the ECR_REPOSITORY environment variable}"
+          : "${EC2_INSTANCE_ID:?Set the EC2_INSTANCE_ID environment variable}"
+          APP_HOST_PORT="${APP_HOST_PORT:-8080}"
+          if [[ ! "$EC2_INSTANCE_ID" =~ ^i-[0-9a-f]{8}([0-9a-f]{9})?$ ]]; then
+            echo "EC2_INSTANCE_ID must be a valid EC2 instance ID." >&2
+            exit 1
+          fi
+
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          image="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY}:sha-${GITHUB_SHA}"
+          command_file="$RUNNER_TEMP/ssm-deploy-command.sh"
+          {
+            printf 'export AWS_REGION=%q\n' "$AWS_REGION"
+            printf 'export IMAGE_URI=%q\n' "$image"
+            printf 'export APP_HOST_PORT=%q\n' "$APP_HOST_PORT"
+            printf "bash -s <<'DEPLOY_SCRIPT'\n"
+            cat .github/scripts/deploy-ssm.sh
+            printf "\nDEPLOY_SCRIPT\n"
+          } > "$command_file"
+
+          parameters="$(jq -cn --rawfile command "$command_file" '{commands: [$command]}')"
+          command_id="$(
+            aws ssm send-command \
+              --instance-ids "$EC2_INSTANCE_ID" \
+              --document-name AWS-RunShellScript \
+              --comment "Deploy ${GITHUB_SHA}" \
+              --timeout-seconds 300 \
+              --max-concurrency 1 \
+              --max-errors 0 \
+              --parameters "$parameters" \
+              --query Command.CommandId \
+              --output text
+          )"
+          echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for deployment and report result
+        shell: bash
+        env:
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          SSM_COMMAND_ID: ${{ steps.ssm.outputs.command_id }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 360))
+          while ((SECONDS < deadline)); do
+            if response="$(
+              aws ssm get-command-invocation \
+                --command-id "$SSM_COMMAND_ID" \
+                --instance-id "$EC2_INSTANCE_ID" \
+                --output json 2>/dev/null
+            )"; then
+              status="$(jq -r '.Status // empty' <<< "$response")"
+              case "$status" in
+                Success)
+                  jq -r '.StandardOutputContent // ""' <<< "$response"
+                  exit 0
+                  ;;
+                Failed|Cancelled|TimedOut|Cancelling|DeliveryTimedOut|ExecutionTimedOut|Undeliverable|Terminated)
+                  jq -r '.StandardOutputContent // "", .StandardErrorContent // ""' <<< "$response" >&2
+                  exit 1
+                  ;;
+              esac
+            fi
+            sleep 5
+          done
+
+          echo "Timed out waiting for the SSM deployment command." >&2
+          exit 1

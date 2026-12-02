@@ -62,6 +62,7 @@ $RECYCLE.BIN/
 *.tfvars.json
 *.auto.tfvars
 *.auto.tfvars.json
+terraform/**/backend.hcl
 crash.log
 crash.*.log
 override.tf
@@ -81,3 +82,7 @@ kubeconfig.*
 *.tmp.yml
 *.generated.yaml
 *.generated.yml
+# Additional local development and runtime output
+.venv-1/
+.ruff_cache/
+health_log.txt

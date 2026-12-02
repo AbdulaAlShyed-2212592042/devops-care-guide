@@ -1,0 +1,56 @@
+groups:
+  - name: devops-care-guide
+    rules:
+      - alert: ApplicationInstanceDown
+        expr: up{job="care-guide-app"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Application metrics endpoint is unreachable
+          description: Prometheus has failed to scrape the application for at least 2 minutes.
+
+      - alert: ApplicationHighErrorRate
+        expr: |
+          (
+            sum(rate(http_errors_total[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Application error rate is above 5%
+          description: More than 5% of application requests have failed over the last 5 minutes.
+
+      - alert: HostDiskUsageHigh
+        expr: |
+          (
+            1 -
+            node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            /
+            node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}
+          ) > 0.80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Host filesystem usage is above 80%
+          description: A non-ephemeral filesystem has remained above 80% usage for 10 minutes.
+
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          (
+            container_memory_working_set_bytes{id!="/"}
+            /
+            container_spec_memory_limit_bytes{id!="/"} > 0.90
+          )
+          and
+          container_spec_memory_limit_bytes{id!="/"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Container memory is above 90% of its limit
+          description: A container has remained near its configured memory limit for 5 minutes.

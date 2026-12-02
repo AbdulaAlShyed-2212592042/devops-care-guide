@@ -108,7 +108,15 @@ async def record_request_metrics(request: Request, call_next):
     if response.status_code >= 400:
         ERROR_COUNT.labels(*labels).inc()
     REQUEST_LATENCY.labels(request.method, path).observe(duration)
-    logger.info(
+    log_level = (
+        logging.ERROR
+        if response.status_code >= 500
+        else logging.WARNING
+        if response.status_code >= 400
+        else logging.INFO
+    )
+    logger.log(
+        log_level,
         "request completed",
         extra={
             "method": request.method,

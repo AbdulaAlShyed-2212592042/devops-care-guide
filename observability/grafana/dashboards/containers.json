@@ -1,0 +1,40 @@
+{
+  "annotations": { "list": [] },
+  "editable": false,
+  "graphTooltip": 1,
+  "id": null,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "targets": [{ "expr": "100 * sum by (name) (rate(container_cpu_usage_seconds_total{id!=\"/\"}[5m]))", "legendFormat": "{{name}}", "refId": "A" }],
+      "title": "Container CPU usage (cores × 100)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "targets": [{ "expr": "sum by (name) (container_memory_working_set_bytes{id!=\"/\"})", "legendFormat": "{{name}}", "refId": "A" }],
+      "title": "Container working-set memory",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "id": 3,
+      "targets": [{ "expr": "100 * (container_memory_working_set_bytes{id!=\"/\"} / on (id) container_spec_memory_limit_bytes{id!=\"/\"} > 0)", "legendFormat": "{{name}}", "refId": "A" }],
+      "title": "Memory usage relative to configured limit",
+      "type": "timeseries"
+    }
+  ],
+  "schemaVersion": 41,
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "Containers",
+  "uid": "devops-care-guide-containers",
+  "version": 1
+}
